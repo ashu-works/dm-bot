@@ -1,5 +1,5 @@
 # Ashu Asks DM bot: someone comments GUIDE on a reel, they get that reel's own guide by DM.
-# Each reel and its message are in guides.json, so this file never needs changing.
+# guides.json says which hashtag in a caption gets which guide, so this file never needs changing.
 # It uses only Python's built-in tools, so there is nothing to install.
 import json
 import os
@@ -66,7 +66,7 @@ def reel_code(link):
 
 
 def load_guides():
-    """Join each guide in guides.json with its private link. Returns {reel code: guide}."""
+    """Join each guide in guides.json with its private link."""
     with open("guides.json", encoding="utf-8") as file:
         guides = json.load(file)
     links = {}
@@ -74,38 +74,42 @@ def load_guides():
         if line.strip():
             name, _, link = line.strip().partition(" ")
             links[name] = link.strip()
-    by_reel = {}
     for name, guide in guides.items():
-        if not guide["reel"]:
-            print(f"'{name}' is waiting: its reel is not posted yet.")
-            continue
-        code = reel_code(guide["reel"])
-        if not code:
-            sys.exit(f"The reel link of '{name}' looks wrong. Fix it in guides.json.")
-        if code in by_reel:
-            sys.exit(f"'{name}' uses the same reel as another guide. Fix it in guides.json.")
         if not links.get(name, "").startswith("https://"):
             sys.exit(f"'{name}' has no guide link. Add it to GUIDE_LINKS in GitHub Secrets.")
         guide["link"] = links[name]
-        by_reel[code] = guide
-    return by_reel
+    return guides
+
+
+def belongs_to(post, guide):
+    """True if the caption has the guide's hashtag, or the guide names this reel's link."""
+    hashtags = re.findall(r"#\w+", post.get("caption", "").lower())
+    if guide["hashtag"].lower() in hashtags:
+        return True
+    code = reel_code(guide.get("reel", ""))
+    return code is not None and code == reel_code(post.get("permalink", ""))
 
 
 def find_reels(guides):
-    """Look through your posts, newest first, until every reel with a guide is found."""
-    found = {}
-    params = {"fields": "id,permalink,comments_count", "limit": 50}
-    while len(found) < len(guides):
+    """Look through your posts, newest first, until every guide has a reel."""
+    reels = []
+    waiting = set(guides)
+    params = {"fields": "id,caption,permalink,comments_count", "limit": 50}
+    while waiting:
         page = call(f"{MY_ID}/media", params)
         for post in page.get("data", []):
-            code = reel_code(post.get("permalink", ""))
-            if code in guides:
-                found[code] = post
+            for name, guide in guides.items():
+                if belongs_to(post, guide):
+                    reels.append((post, guide))
+                    waiting.discard(name)
+                    break
         after = page.get("paging", {}).get("cursors", {}).get("after")
         if not after or not page.get("paging", {}).get("next"):
             break
         params["after"] = after
-    return found
+    for name in sorted(waiting):
+        print(f"'{name}' is waiting: no reel has {guides[name]['hashtag']} in its caption yet.")
+    return reels
 
 
 def wants_guide(comment, guide, my_name):
@@ -140,8 +144,7 @@ def main():
     me = call(MY_ID, {"fields": "username"})
     reels = find_reels(guides)
     found = sent = failed = 0
-    for code, post in reels.items():
-        guide = guides[code]
+    for post, guide in reels:
         if post.get("comments_count") == 0:
             continue
         for comment in all_comments(post["id"]):
@@ -159,9 +162,9 @@ def main():
                 print("One comment could not be answered.", error)
     if DRY_RUN:
         print("Test only: nothing was sent.")
-    print(f"Reels with a guide: {len(reels)} of {len(guides)} found.")
+    print(f"Reels with a guide: {len(reels)}.")
     print(f"Comments to answer: {found}. DMs sent: {sent}. Problems: {failed}.")
-    if failed or len(reels) < len(guides):
+    if failed:
         sys.exit(1)  # GitHub then shows a red cross, so you notice
 
 
