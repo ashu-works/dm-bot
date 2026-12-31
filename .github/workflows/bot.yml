@@ -1,0 +1,36 @@
+name: Instagram DM bot
+
+on:
+  # Checks for new comments about every 5 minutes. GitHub can run it late.
+  schedule:
+    - cron: "3-59/5 * * * *"
+  # Adds a "Run workflow" button, so you can test it by hand.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what it would do. Send nothing."
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Never run two copies at once, so nobody gets a double message.
+concurrency:
+  group: dm-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # Timed runs start only after you add a variable BOT_ON with the value true.
+    if: github.event_name == 'workflow_dispatch' || vars.BOT_ON == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 bot.py
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_ID: ${{ secrets.IG_ID }}
+          GUIDE_LINKS: ${{ secrets.GUIDE_LINKS }}
+          DRY_RUN: ${{ inputs.dry_run }}
