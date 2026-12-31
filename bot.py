@@ -1,4 +1,4 @@
-# Ashu Asks DM bot: someone comments a word like GUIDE, they get a DM with a button.
+# Ashu Asks DM bot: someone comments a word like GUIDE, they get a DM with buttons.
 # The words and messages are in guides.json, so this file never needs changing.
 # It uses only Python's built-in tools, so there is nothing to install.
 import json
@@ -91,10 +91,12 @@ def find_guide(comment, guides, my_name):
     return None
 
 
-def send_dm(comment_id, guide):
-    """Send the DM with the button. Instagram allows one DM for each comment."""
+def send_dm(comment_id, guide, my_name):
+    """Send the DM with two buttons. Instagram allows one DM for each comment."""
+    profile = f"https://www.instagram.com/{my_name}/"
+    follow = {"type": "web_url", "url": profile, "title": "Follow me first"}
     button = {"type": "web_url", "url": guide["link"], "title": guide["button"]}
-    payload = {"template_type": "button", "text": guide["message"], "buttons": [button]}
+    payload = {"template_type": "button", "text": guide["message"], "buttons": [follow, button]}
     message = {"attachment": {"type": "template", "payload": payload}}
     call(f"{MY_ID}/messages", body={"recipient": {"comment_id": comment_id}, "message": message})
 
@@ -118,7 +120,7 @@ def main():
             if DRY_RUN:
                 continue
             try:
-                send_dm(comment["id"], guide)
+                send_dm(comment["id"], guide, me["username"])
                 call(f"{comment['id']}/replies", body={"message": PUBLIC_REPLY})
                 sent += 1
             except ApiError as error:
