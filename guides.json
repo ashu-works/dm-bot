@@ -1,5 +1,7 @@
 {
-  "guide": {
+  "tokens": {
+    "reel": "https://www.instagram.com/reel/DhnMBwetehg/",
+    "word": "GUIDE",
     "button": "Open my guide",
     "message": "Hi! 👋 Thanks for watching Ashu Asks. Your free token guide is ready, with 7 small tasks and a chatbot you can build.\n\n1. Follow @ashuasks so you don't miss part 2 😊\n2. Open your guide"
   }
