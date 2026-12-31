@@ -1,5 +1,5 @@
-# Ashu Asks DM bot: someone comments a word like GUIDE, they get a DM with buttons.
-# The words and messages are in guides.json, so this file never needs changing.
+# Ashu Asks DM bot: someone comments GUIDE on a reel, they get that reel's own guide by DM.
+# Each reel and its message are in guides.json, so this file never needs changing.
 # It uses only Python's built-in tools, so there is nothing to install.
 import json
 import os
@@ -16,7 +16,7 @@ PUBLIC_REPLY = "Sent! Check your DMs 📩"
 # Settings, then Secrets and variables, then Actions.
 TOKEN = os.environ.get("IG_TOKEN", "").strip()  # the key to your Instagram
 MY_ID = os.environ.get("IG_ID", "").strip()  # your Instagram account number
-LINKS = os.environ.get("GUIDE_LINKS", "").strip()  # one line for each guide: word, space, link
+LINKS = os.environ.get("GUIDE_LINKS", "").strip()  # one line for each guide: name, space, link
 
 API = os.environ.get("IG_API", "https://graph.facebook.com/v26.0")
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() == "true"  # true = only show, send nothing
@@ -59,36 +59,67 @@ def all_comments(post_id):
         params["after"] = after
 
 
+def reel_code(link):
+    """Get the short code from a reel link: instagram.com/reel/ABC123/ gives ABC123."""
+    match = re.search(r"/(?:reel|reels|p)/([\w-]+)", link)
+    return match.group(1) if match else None
+
+
 def load_guides():
-    """Join each word in guides.json with its private link."""
+    """Join each guide in guides.json with its private link. Returns {reel code: guide}."""
     with open("guides.json", encoding="utf-8") as file:
-        guides = {word.lower(): guide for word, guide in json.load(file).items()}
+        guides = json.load(file)
     links = {}
     for line in LINKS.splitlines():
         if line.strip():
-            word, _, link = line.strip().partition(" ")
-            links[word.lower()] = link.strip()
-    for word, guide in guides.items():
-        if not links.get(word, "").startswith("https://"):
-            sys.exit(f"The word '{word}' has no link. Add it to GUIDE_LINKS in GitHub Secrets.")
-        guide["link"] = links[word]
-    return guides
+            name, _, link = line.strip().partition(" ")
+            links[name] = link.strip()
+    by_reel = {}
+    for name, guide in guides.items():
+        if not guide["reel"]:
+            print(f"'{name}' is waiting: its reel is not posted yet.")
+            continue
+        code = reel_code(guide["reel"])
+        if not code:
+            sys.exit(f"The reel link of '{name}' looks wrong. Fix it in guides.json.")
+        if code in by_reel:
+            sys.exit(f"'{name}' uses the same reel as another guide. Fix it in guides.json.")
+        if not links.get(name, "").startswith("https://"):
+            sys.exit(f"'{name}' has no guide link. Add it to GUIDE_LINKS in GitHub Secrets.")
+        guide["link"] = links[name]
+        by_reel[code] = guide
+    return by_reel
 
 
-def find_guide(comment, guides, my_name):
-    """Return the guide this comment asks for, or None if we should not answer."""
+def find_reels(guides):
+    """Look through your posts, newest first, until every reel with a guide is found."""
+    found = {}
+    params = {"fields": "id,permalink,comments_count", "limit": 50}
+    while len(found) < len(guides):
+        page = call(f"{MY_ID}/media", params)
+        for post in page.get("data", []):
+            code = reel_code(post.get("permalink", ""))
+            if code in guides:
+                found[code] = post
+        after = page.get("paging", {}).get("cursors", {}).get("after")
+        if not after or not page.get("paging", {}).get("next"):
+            break
+        params["after"] = after
+    return found
+
+
+def wants_guide(comment, guide, my_name):
+    """True if this comment asks for the guide and we have not answered it yet."""
     if comment.get("username") == my_name:
-        return None
+        return False
     written = datetime.strptime(comment["timestamp"], "%Y-%m-%dT%H:%M:%S%z")
     if datetime.now(timezone.utc) - written > timedelta(days=6, hours=23):
-        return None  # Instagram allows a DM only within 7 days
+        return False  # Instagram allows a DM only within 7 days
     replies = comment.get("replies", {}).get("data", [])
     if any(reply.get("username") == my_name for reply in replies):
-        return None  # already answered
-    for word, guide in guides.items():
-        if re.search(rf"\b{re.escape(word)}\b", comment.get("text", ""), re.IGNORECASE):
-            return guide
-    return None
+        return False  # already answered
+    word = re.escape(guide["word"])
+    return bool(re.search(rf"\b{word}\b", comment.get("text", ""), re.IGNORECASE))
 
 
 def send_dm(comment_id, guide, my_name):
@@ -107,14 +138,14 @@ def main():
             sys.exit(f"{name} is missing. Add it in GitHub Secrets.")
     guides = load_guides()
     me = call(MY_ID, {"fields": "username"})
-    posts = call(f"{MY_ID}/media", {"fields": "id,comments_count", "limit": 50}).get("data", [])
+    reels = find_reels(guides)
     found = sent = failed = 0
-    for post in posts:
+    for code, post in reels.items():
+        guide = guides[code]
         if post.get("comments_count") == 0:
             continue
         for comment in all_comments(post["id"]):
-            guide = find_guide(comment, guides, me["username"])
-            if not guide:
+            if not wants_guide(comment, guide, me["username"]):
                 continue
             found += 1
             if DRY_RUN:
@@ -128,8 +159,9 @@ def main():
                 print("One comment could not be answered.", error)
     if DRY_RUN:
         print("Test only: nothing was sent.")
-    print(f"Posts: {len(posts)}. Comments to answer: {found}. DMs sent: {sent}. Problems: {failed}.")
-    if failed:
+    print(f"Reels with a guide: {len(reels)} of {len(guides)} found.")
+    print(f"Comments to answer: {found}. DMs sent: {sent}. Problems: {failed}.")
+    if failed or len(reels) < len(guides):
         sys.exit(1)  # GitHub then shows a red cross, so you notice
 
 
